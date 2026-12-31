@@ -1,0 +1,19 @@
+@using System.Diagnostics.CodeAnalysis
+@attribute [ExcludeFromCodeCoverage]
+
+<Router AppAssembly="typeof(App).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="routeData" DefaultLayout="typeof(MainLayout)" />
+        <FocusOnNavigate RouteData="routeData" Selector="h1" />
+    </Found>
+    <NotFound>
+        <PageTitle>Not found · User Portal</PageTitle>
+        <LayoutView Layout="typeof(MainLayout)">
+            <div class="card empty-state">
+                <h1>Page not found</h1>
+                <p class="muted">Sorry, there is nothing at this address.</p>
+                <a class="btn btn-primary" href="home">Go to dashboard</a>
+            </div>
+        </LayoutView>
+    </NotFound>
+</Router>

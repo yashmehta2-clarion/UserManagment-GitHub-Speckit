@@ -1,0 +1,761 @@
+@page "/goals"
+@inject IGoalService GoalService
+@inject IAuthService Auth
+
+<PageTitle>My Goals · User Portal</PageTitle>
+
+@if (!IsUserAccount)
+{
+    <div class="card empty-state" data-test="goals-access-denied">
+        <h1>My Goals</h1>
+        <p class="muted">My Goals is for User accounts.</p>
+        <a class="btn btn-primary" href="home">Go to my dashboard</a>
+    </div>
+}
+else
+{
+    <div class="page-header">
+        <div>
+            <h1>My Goals</h1>
+            <p class="muted">Goals are private to you and saved in this browser.</p>
+        </div>
+    </div>
+
+    @if (board.LoadError is { } loadError)
+    {
+        <div class="alert alert-error" role="alert" data-test="load-error">
+            <span>@loadError</span>
+        </div>
+    }
+
+    @if (message is not null)
+    {
+        <div class="alert @(messageIsError ? "alert-error" : "alert-success")" role="@(messageIsError ? "alert" : "status")" data-test="goal-message">
+            <span>@message</span>
+            <div class="alert-actions">
+                <button type="button" class="icon-btn" aria-label="Dismiss message" data-test="dismiss-message" @onclick="DismissMessage">&times;</button>
+            </div>
+        </div>
+    }
+
+    @if (board.Overdue.Count > 0)
+    {
+        <div class="alert overdue-alert" role="alert" data-test="overdue-alert">
+            <span>You have @board.Overdue.Count overdue @(board.Overdue.Count == 1 ? "goal" : "goals"). Mark @(board.Overdue.Count == 1 ? "it" : "them") complete or delete @(board.Overdue.Count == 1 ? "it" : "them") below.</span>
+        </div>
+    }
+
+    @if (pendingDelete is { } toDelete)
+    {
+        <div class="alert confirm-bar" role="alertdialog" aria-label="Confirm delete" data-test="delete-confirm">
+            <span>Delete '<strong>@toDelete.Name</strong>'? This can't be undone.</span>
+            <div class="confirm-actions">
+                <button type="button" class="btn btn-ghost btn-sm" data-test="cancel-delete" @ref="cancelDeleteButton" @onclick="CancelDelete">Cancel</button>
+                <button type="button" class="btn btn-danger btn-sm" data-test="confirm-delete" disabled="@busy" @onclick="ConfirmDeleteAsync">Delete</button>
+            </div>
+        </div>
+    }
+
+    <section class="card goal-form" aria-labelledby="goal-form-title" data-test="goal-form">
+        <h2 id="goal-form-title">@(IsEditing ? "Edit goal" : "Add a goal")</h2>
+        <form novalidate @onsubmit="SubmitAsync">
+            <div class="form-grid">
+                <div class="field">
+                    <label for="goal-name">Name</label>
+                    <input id="goal-name" data-test="goal-name" maxlength="@GoalValidator.MaxNameLength" placeholder="e.g. Finish the onboarding course"
+                           aria-invalid="@InvalidAttr(nameof(GoalInput.Name))" aria-describedby="@DescribedBy(nameof(GoalInput.Name))"
+                           @ref="nameInput" @bind="form.Name" @bind:event="oninput" @bind:after="Revalidate" />
+                    @if (ErrorFor(nameof(GoalInput.Name)) is { } nameError)
+                    {
+                        <span id="@ErrorId(nameof(GoalInput.Name))" class="field-error" data-test="error-name">@nameError</span>
+                    }
+                </div>
+
+                <div class="field">
+                    <label for="goal-expiry">Expiry date</label>
+                    <input id="goal-expiry" type="date" data-test="goal-expiry" min="@board.Today.ToString("yyyy-MM-dd")"
+                           aria-invalid="@InvalidAttr(nameof(GoalInput.ExpiryDate))" aria-describedby="@DescribedBy(nameof(GoalInput.ExpiryDate))"
+                           @bind="form.ExpiryDate" @bind:after="Revalidate" />
+                    @if (ErrorFor(nameof(GoalInput.ExpiryDate)) is { } expiryError)
+                    {
+                        <span id="@ErrorId(nameof(GoalInput.ExpiryDate))" class="field-error" data-test="error-expiry">@expiryError</span>
+                    }
+                </div>
+
+                <div class="field field-wide">
+                    <div class="field-label-row">
+                        <label for="goal-description">Description <span class="char-count">(optional)</span></label>
+                        <span class="char-count" id="goal-description-count" data-test="description-count">@DescriptionLength / @GoalValidator.MaxDescriptionLength</span>
+                    </div>
+                    <textarea id="goal-description" data-test="goal-description" rows="3" maxlength="@GoalValidator.MaxDescriptionLength"
+                              placeholder="What does done look like?"
+                              aria-invalid="@InvalidAttr(nameof(GoalInput.Description))"
+                              aria-describedby="@(DescribedBy(nameof(GoalInput.Description)) ?? "goal-description-count")"
+                              @bind="form.Description" @bind:event="oninput" @bind:after="Revalidate"></textarea>
+                    @if (ErrorFor(nameof(GoalInput.Description)) is { } descriptionError)
+                    {
+                        <span id="@ErrorId(nameof(GoalInput.Description))" class="field-error" data-test="error-description">@descriptionError</span>
+                    }
+                </div>
+            </div>
+
+            <div class="form-actions">
+                @if (IsEditing)
+                {
+                    <button type="button" class="btn btn-ghost" data-test="goal-cancel-edit" @onclick="ResetForm">Cancel</button>
+                }
+                <button type="submit" class="btn btn-primary" data-test="goal-save" disabled="@busy">@(IsEditing ? "Save changes" : "Add goal")</button>
+            </div>
+        </form>
+    </section>
+
+    @* The inline ondragstart is a Firefox fix: it only starts a drag after setData is called (research R1). *@
+    <div class="goals-board" ondragstart="event.dataTransfer.setData('text/plain', '')" @ondragenter="() => SetDragOver(null, null)">
+        @* A completed goal can be dropped anywhere in this column to reopen it (it goes to the top). *@
+        <section class="@ColumnCss("inprogress", ZoneInProgress, acceptsDrop: true)" data-test="col-inprogress" aria-labelledby="col-inprogress-title"
+                 @ondragenter="() => SetDragOver(ZoneInProgress, null)" @ondragenter:stopPropagation
+                 @ondragover:preventDefault="IsDraggingCompleted" @ondrop="DropOnInProgressAsync">
+            <header class="goal-column-header">
+                <h2 id="col-inprogress-title" tabindex="-1" @ref="inProgressHeading">New / In Progress</h2>
+                <span class="badge goal-count" data-test="count-inprogress">@board.InProgress.Count</span>
+            </header>
+            <p class="goal-column-hint">Drag a goal to Completed or Delete, or up and down to reorder.</p>
+            @* Only the list (not the header or hint) accepts an "end of list" drop, so a drop near the top never moves a goal to the bottom. *@
+            <div class="@(dragOverZone == ZoneInProgressEnd && !IsDraggingCompleted ? "goal-list drop-at-end" : "goal-list")" data-test="inprogress-list"
+                 @ondragenter="() => SetDragOver(ZoneInProgressEnd, null)" @ondragenter:stopPropagation
+                 @ondragover:preventDefault="IsDragging" @ondrop="DropAtEndAsync" @ondrop:stopPropagation>
+                @if (board.InProgress.Count == 0)
+                {
+                    <p class="goal-empty">No goals in progress. Add one above.</p>
+                }
+                @for (int i = 0; i < board.InProgress.Count; i++)
+                {
+                    @RenderCard(board.InProgress[i], Column.InProgress, i, board.InProgress.Count)
+                }
+            </div>
+        </section>
+
+        <section class="@ColumnCss("completed", ZoneCompleted, acceptsDrop: !IsDraggingCompleted)" data-test="col-completed" aria-labelledby="col-completed-title"
+                 @ondragenter="() => SetDragOver(IsDraggingCompleted ? null : ZoneCompleted, null)" @ondragenter:stopPropagation
+                 @ondragover:preventDefault="IsDragging && !IsDraggingCompleted" @ondrop="DropOnCompletedAsync">
+            <header class="goal-column-header">
+                <h2 id="col-completed-title" tabindex="-1" @ref="completedHeading">Completed</h2>
+                <span class="badge goal-count" data-test="count-completed">@board.Completed.Count</span>
+            </header>
+            <p class="goal-column-hint">Use Reopen, or drag a goal back to New / In Progress, to make it active again.</p>
+            <div class="goal-list">
+                @if (board.Completed.Count == 0)
+                {
+                    <p class="goal-empty">No completed goals yet.</p>
+                }
+                @for (int i = 0; i < board.Completed.Count; i++)
+                {
+                    @RenderCard(board.Completed[i], Column.Completed, i, board.Completed.Count)
+                }
+            </div>
+        </section>
+
+        <section class="@ColumnCss("overdue", ZoneOverdue, acceptsDrop: false)" data-test="col-overdue" aria-labelledby="col-overdue-title"
+                 @ondragenter="() => SetDragOver(null, null)" @ondragenter:stopPropagation>
+            <header class="goal-column-header">
+                <h2 id="col-overdue-title" tabindex="-1" @ref="overdueHeading">Overdue</h2>
+                <span class="badge goal-count" data-test="count-overdue">@board.Overdue.Count</span>
+            </header>
+            <div class="goal-list">
+                @if (board.Overdue.Count == 0)
+                {
+                    <p class="goal-empty">Nothing overdue. Nice work!</p>
+                }
+                @for (int i = 0; i < board.Overdue.Count; i++)
+                {
+                    @RenderCard(board.Overdue[i], Column.Overdue, i, board.Overdue.Count)
+                }
+            </div>
+        </section>
+
+        @if (IsDragging && !IsDraggingCompleted)
+        {
+            <div class="goal-delete-zone is-drop-target @(dragOverZone == ZoneDelete ? "is-drag-over" : null)" data-test="drop-delete"
+                 @ondragenter="() => SetDragOver(ZoneDelete, null)" @ondragenter:stopPropagation
+                 @ondragover:preventDefault @ondrop="DropOnDelete" @ondrop:stopPropagation>
+                <span aria-hidden="true">🗑</span> Drop here to delete
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private const string ZoneInProgress = "inprogress";
+    private const string ZoneInProgressEnd = "inprogress-end";
+    private const string ZoneCompleted = "completed";
+    private const string ZoneOverdue = "overdue";
+    private const string ZoneDelete = "delete";
+
+    // Placeholder until the service returns the real board (and today's date from TimeProvider).
+    private GoalBoard board = GoalBoard.Empty(DateOnly.MinValue);
+    private GoalInput form = new();
+    private Guid? editingId;
+    private IReadOnlyList<GoalFieldError> fieldErrors = [];
+    private bool showErrors;
+    private string? message;
+    private bool messageIsError;
+    private bool busy;
+    private Goal? pendingDelete;
+
+    private Guid? draggingGoalId;
+    private bool draggingCompleted;
+    private string? dragOverZone;
+    private Guid? dropBeforeGoalId;
+    private bool suppressRender;
+
+    private ElementReference nameInput;
+    private ElementReference cancelDeleteButton;
+    private readonly Dictionary<Guid, ElementReference> moveUpButtons = [];
+    private readonly Dictionary<Guid, ElementReference> moveDownButtons = [];
+    private readonly Dictionary<Guid, ElementReference> cardElements = [];
+    private ElementReference inProgressHeading;
+    private ElementReference completedHeading;
+    private ElementReference overdueHeading;
+    private bool focusNameInput;
+    private bool focusCancelDelete;
+    private (Guid GoalId, bool Up)? focusMoveButton;
+    private Guid? focusCardId;
+    private (Column Column, int Index)? focusSlot;
+
+    private enum Column
+    {
+        InProgress,
+        Completed,
+        Overdue
+    }
+
+    private bool IsUserAccount => Auth.CurrentUser?.Role == UserRole.User;
+
+    private bool IsEditing => editingId is not null;
+
+    private bool IsDragging => draggingGoalId is not null;
+
+    /// <summary>True while a completed goal is being dragged (it can only be dropped on New / In Progress).</summary>
+    private bool IsDraggingCompleted => IsDragging && draggingCompleted;
+
+    private int DescriptionLength => form.Description?.Length ?? 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (IsUserAccount)
+        {
+            await LoadAsync();
+        }
+    }
+
+    protected override bool ShouldRender()
+    {
+        if (suppressRender)
+        {
+            suppressRender = false;
+            return false;
+        }
+
+        return true;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (focusNameInput)
+        {
+            focusNameInput = false;
+            await nameInput.FocusAsync();
+        }
+
+        if (focusCancelDelete && pendingDelete is not null)
+        {
+            focusCancelDelete = false;
+            await cancelDeleteButton.FocusAsync();
+        }
+
+        if (focusMoveButton is { } target)
+        {
+            focusMoveButton = null;
+            await FocusMoveButtonAsync(target.GoalId, target.Up);
+        }
+
+        if (focusCardId is Guid cardId)
+        {
+            focusCardId = null;
+            if (cardElements.TryGetValue(cardId, out ElementReference card))
+            {
+                await card.FocusAsync();
+            }
+        }
+
+        if (focusSlot is { } slot)
+        {
+            focusSlot = null;
+            await FocusSlotAsync(slot.Column, slot.Index);
+        }
+    }
+
+    /// <summary>
+    /// After a card is removed, focuses the card now in its place (or the one above), or the
+    /// column heading when the column is empty, so keyboard users don't lose their place.
+    /// </summary>
+    private async Task FocusSlotAsync(Column column, int index)
+    {
+        IReadOnlyList<Goal> goals = GoalsIn(column);
+        if (goals.Count > 0 && cardElements.TryGetValue(goals[Math.Min(index, goals.Count - 1)].Id, out ElementReference card))
+        {
+            await card.FocusAsync();
+            return;
+        }
+
+        await HeadingFor(column).FocusAsync();
+    }
+
+    private IReadOnlyList<Goal> GoalsIn(Column column) => column switch
+    {
+        Column.InProgress => board.InProgress,
+        Column.Completed => board.Completed,
+        _ => board.Overdue
+    };
+
+    private ElementReference HeadingFor(Column column) => column switch
+    {
+        Column.InProgress => inProgressHeading,
+        Column.Completed => completedHeading,
+        _ => overdueHeading
+    };
+
+    private (Column Column, int Index)? Locate(Guid goalId)
+    {
+        foreach (Column column in Enum.GetValues<Column>())
+        {
+            int index = GoalsIn(column).ToList().FindIndex(g => g.Id == goalId);
+            if (index >= 0)
+            {
+                return (column, index);
+            }
+        }
+
+        return null;
+    }
+
+    private RenderFragment RenderCard(Goal goal, Column column, int index, int count) => __builder =>
+    {
+        GoalUrgency urgency = GoalDisplay.Urgency(goal, board.Today);
+        string label = GoalDisplay.DueLabel(goal, board.Today);
+        bool inProgress = column == Column.InProgress;
+        bool canDrag = column != Column.Overdue && !busy;
+
+        <article @key="goal.Id" class="@CardCss(goal, column, urgency)" data-test="@($"goal-{goal.Id}")" aria-label="@goal.Name"
+                 tabindex="-1" @ref="cardElements[goal.Id]"
+                 draggable="@(canDrag ? "true" : "false")"
+                 @ondragstart="() => OnDragStart(goal)" @ondragend="ResetDrag"
+                 @ondragenter="() => OnCardDragEnter(goal, column)" @ondragenter:stopPropagation="inProgress"
+                 @ondragover:preventDefault="inProgress && IsDragging"
+                 @ondrop="() => DropOnCardAsync(goal, index, column)" @ondrop:stopPropagation="inProgress">
+            <div class="goal-card-top">
+                <h3 class="goal-name">@goal.Name</h3>
+                @if (label.Length > 0)
+                {
+                    <span class="badge @GoalDisplay.BadgeCss(urgency)" data-test="urgency">@label</span>
+                }
+            </div>
+            @if (!string.IsNullOrEmpty(goal.Description))
+            {
+                <p class="goal-desc">@goal.Description</p>
+            }
+            <p class="goal-meta">
+                Expires @GoalDisplay.FormatDate(goal.ExpiryDate)
+                @if (goal.CompletedAtUtc is DateTime completedAt)
+                {
+                    <span> · Completed @GoalDisplay.FormatDate(completedAt)</span>
+                }
+            </p>
+            <div class="goal-actions">
+                @if (inProgress)
+                {
+                    <button type="button" class="btn btn-ghost btn-sm" data-test="move-up" aria-label="@($"Move '{goal.Name}' up")"
+                            disabled="@(busy || index == 0)" @ref="moveUpButtons[goal.Id]" @onclick="() => MoveByButtonAsync(goal, index - 1, up: true)">
+                        <span aria-hidden="true">↑</span>
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-test="move-down" aria-label="@($"Move '{goal.Name}' down")"
+                            disabled="@(busy || index == count - 1)" @ref="moveDownButtons[goal.Id]" @onclick="() => MoveByButtonAsync(goal, index + 1, up: false)">
+                        <span aria-hidden="true">↓</span>
+                    </button>
+                    <button type="button" class="btn btn-ghost btn-sm" data-test="edit" aria-label="@($"Edit '{goal.Name}'")"
+                            disabled="@busy" @onclick="() => StartEdit(goal)">Edit</button>
+                }
+                @if (column == Column.Completed)
+                {
+                    <button type="button" class="btn btn-ghost btn-sm" data-test="reopen" aria-label="@($"Reopen '{goal.Name}'")"
+                            disabled="@busy" @onclick="() => ReopenAsync(goal)">Reopen</button>
+                }
+                else
+                {
+                    <button type="button" class="btn btn-ghost btn-sm" data-test="complete" aria-label="@($"Mark '{goal.Name}' complete")"
+                            disabled="@busy" @onclick="() => CompleteAsync(goal)">Mark complete</button>
+                }
+                <button type="button" class="btn btn-ghost btn-sm text-danger" data-test="delete" aria-label="@($"Delete '{goal.Name}'")"
+                        disabled="@busy" @onclick="() => AskDelete(goal)">Delete</button>
+            </div>
+        </article>
+    };
+
+    private async Task LoadAsync()
+    {
+        board = await GoalService.GetBoardAsync();
+        moveUpButtons.Clear();
+        moveDownButtons.Clear();
+        cardElements.Clear();
+
+        if (editingId is Guid id && !board.InProgress.Any(g => g.Id == id))
+        {
+            ResetForm();
+        }
+
+        if (pendingDelete is { } goal && !AllGoals().Any(g => g.Id == goal.Id))
+        {
+            pendingDelete = null;
+        }
+    }
+
+    private IEnumerable<Goal> AllGoals() => board.InProgress.Concat(board.Completed).Concat(board.Overdue);
+
+    // ---------- Form ----------
+
+    private async Task SubmitAsync()
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        showErrors = true;
+        fieldErrors = GoalValidator.Validate(form, board.Today);
+        if (fieldErrors.Count > 0)
+        {
+            return;
+        }
+
+        string name = form.Name.Trim();
+        GoalInput input = form;
+
+        if (editingId is Guid id)
+        {
+            await RunAsync(() => GoalService.UpdateAsync(id, input), $"'{name}' was updated.", ResetForm);
+        }
+        else
+        {
+            await RunAsync(() => GoalService.CreateAsync(input), $"'{name}' was added.", ResetForm);
+        }
+    }
+
+    private void Revalidate()
+    {
+        if (showErrors)
+        {
+            fieldErrors = GoalValidator.Validate(form, board.Today);
+        }
+    }
+
+    private void StartEdit(Goal goal)
+    {
+        pendingDelete = null;
+        editingId = goal.Id;
+        form = GoalInput.FromGoal(goal);
+        fieldErrors = [];
+        showErrors = false;
+        focusNameInput = true;
+    }
+
+    private void ResetForm()
+    {
+        form = new GoalInput();
+        editingId = null;
+        fieldErrors = [];
+        showErrors = false;
+    }
+
+    private string? ErrorFor(string field) => fieldErrors.FirstOrDefault(e => e.Field == field)?.Message;
+
+    private string? InvalidAttr(string field) => ErrorFor(field) is null ? null : "true";
+
+    private string? DescribedBy(string field) => ErrorFor(field) is null ? null : ErrorId(field);
+
+    private static string ErrorId(string field) => field switch
+    {
+        nameof(GoalInput.Name) => "error-name",
+        nameof(GoalInput.ExpiryDate) => "error-expiry",
+        _ => "error-description"
+    };
+
+    // ---------- Actions ----------
+
+    private async Task RunAsync(Func<Task<OperationResult>> action, string successMessage, Action? onSuccess = null)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+
+        try
+        {
+            OperationResult result = await action();
+            message = result.Succeeded ? successMessage : result.Error;
+            messageIsError = !result.Succeeded;
+
+            if (result.Succeeded)
+            {
+                onSuccess?.Invoke();
+            }
+
+            await LoadAsync();
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private Task CompleteAsync(Goal goal) =>
+        RunAsync(
+            () => GoalService.CompleteAsync(goal.Id),
+            $"'{goal.Name}' was marked complete.",
+            () => focusCardId = goal.Id);
+
+    private Task ReopenAsync(Goal goal) =>
+        RunAsync(
+            () => GoalService.ReopenAsync(goal.Id),
+            $"'{goal.Name}' was reopened.",
+            () => focusCardId = goal.Id);
+
+    private void AskDelete(Goal goal)
+    {
+        pendingDelete = goal;
+        focusCancelDelete = true;
+    }
+
+    private void CancelDelete() => pendingDelete = null;
+
+    private async Task ConfirmDeleteAsync()
+    {
+        if (pendingDelete is not { } goal)
+        {
+            return;
+        }
+
+        pendingDelete = null;
+        (Column Column, int Index)? slot = Locate(goal.Id);
+        await RunAsync(() => GoalService.DeleteAsync(goal.Id), $"'{goal.Name}' was deleted.", () => focusSlot = slot);
+    }
+
+    private Task MoveByButtonAsync(Goal goal, int targetIndex, bool up) =>
+        RunAsync(
+            () => GoalService.MoveAsync(goal.Id, targetIndex),
+            $"'{goal.Name}' moved {(up ? "up" : "down")}.",
+            () => focusMoveButton = (goal.Id, up));
+
+    private async Task FocusMoveButtonAsync(Guid goalId, bool up)
+    {
+        int index = board.InProgress.ToList().FindIndex(g => g.Id == goalId);
+        if (index < 0)
+        {
+            return;
+        }
+
+        bool atTop = index == 0;
+        bool atBottom = index == board.InProgress.Count - 1;
+        bool useUp = up ? !atTop : atBottom && !atTop;
+        Dictionary<Guid, ElementReference> buttons = useUp ? moveUpButtons : moveDownButtons;
+
+        if (buttons.TryGetValue(goalId, out ElementReference button))
+        {
+            await button.FocusAsync();
+        }
+    }
+
+    private void DismissMessage() => message = null;
+
+    // ---------- Drag and drop ----------
+
+    private void OnDragStart(Goal goal)
+    {
+        if (busy)
+        {
+            return;
+        }
+
+        draggingGoalId = goal.Id;
+        draggingCompleted = goal.Status == GoalStatus.Completed;
+        dragOverZone = null;
+        dropBeforeGoalId = null;
+    }
+
+    private void ResetDrag()
+    {
+        draggingGoalId = null;
+        draggingCompleted = false;
+        dragOverZone = null;
+        dropBeforeGoalId = null;
+    }
+
+    private void SetDragOver(string? zone, Guid? beforeGoalId)
+    {
+        if (!IsDragging || (zone == dragOverZone && beforeGoalId == dropBeforeGoalId))
+        {
+            suppressRender = true;
+            return;
+        }
+
+        dragOverZone = zone;
+        dropBeforeGoalId = beforeGoalId;
+    }
+
+    private void OnCardDragEnter(Goal goal, Column column)
+    {
+        if (column == Column.InProgress)
+        {
+            // A reopened goal always goes to the top, so don't show a "drop before this card" marker.
+            SetDragOver(ZoneInProgress, IsDraggingCompleted ? null : goal.Id);
+        }
+        else
+        {
+            suppressRender = true;
+        }
+    }
+
+    private Goal? TakeDraggedGoal()
+    {
+        Goal? goal = draggingGoalId is Guid id && !busy ? board.InProgress.FirstOrDefault(g => g.Id == id) : null;
+        ResetDrag();
+        return goal;
+    }
+
+    /// <summary>
+    /// Ends a drag of a completed goal and returns it, or null if the dragged goal isn't completed.
+    /// </summary>
+    private Goal? TakeDraggedCompletedGoal()
+    {
+        Goal? goal = draggingGoalId is Guid id && draggingCompleted && !busy ? board.Completed.FirstOrDefault(g => g.Id == id) : null;
+        if (goal is not null)
+        {
+            ResetDrag();
+        }
+
+        return goal;
+    }
+
+    private async Task DropOnInProgressAsync()
+    {
+        if (TakeDraggedCompletedGoal() is { } goal)
+        {
+            await ReopenAsync(goal);
+        }
+        else
+        {
+            ResetDrag();
+        }
+    }
+
+    private async Task DropOnCompletedAsync()
+    {
+        if (TakeDraggedGoal() is { } goal)
+        {
+            await CompleteAsync(goal);
+        }
+    }
+
+    private void DropOnDelete()
+    {
+        if (TakeDraggedGoal() is { } goal)
+        {
+            AskDelete(goal);
+        }
+    }
+
+    private async Task DropAtEndAsync()
+    {
+        if (TakeDraggedCompletedGoal() is { } completed)
+        {
+            await ReopenAsync(completed);
+            return;
+        }
+
+        int lastIndex = board.InProgress.Count - 1;
+        if (TakeDraggedGoal() is { } goal && board.InProgress[lastIndex].Id != goal.Id)
+        {
+            await RunAsync(() => GoalService.MoveAsync(goal.Id, lastIndex), $"'{goal.Name}' moved.");
+        }
+    }
+
+    private async Task DropOnCardAsync(Goal target, int targetIndex, Column column)
+    {
+        if (column != Column.InProgress)
+        {
+            suppressRender = true;
+            return;
+        }
+
+        if (TakeDraggedCompletedGoal() is { } completed)
+        {
+            await ReopenAsync(completed);
+            return;
+        }
+
+        if (TakeDraggedGoal() is not { } goal || goal.Id == target.Id)
+        {
+            return;
+        }
+
+        int fromIndex = board.InProgress.ToList().FindIndex(g => g.Id == goal.Id);
+        int newIndex = fromIndex < targetIndex ? targetIndex - 1 : targetIndex;
+        if (newIndex == fromIndex)
+        {
+            return;
+        }
+
+        await RunAsync(() => GoalService.MoveAsync(goal.Id, newIndex), $"'{goal.Name}' moved.");
+    }
+
+    // ---------- CSS helpers ----------
+
+    private string ColumnCss(string modifier, string zone, bool acceptsDrop)
+    {
+        string css = $"goal-column goal-column--{modifier}";
+        if (IsDragging && acceptsDrop)
+        {
+            css += " is-drop-target";
+            bool overThisColumn = dragOverZone == zone || (zone == ZoneInProgress && dragOverZone == ZoneInProgressEnd);
+            if (overThisColumn)
+            {
+                css += " is-drag-over";
+            }
+        }
+
+        return css;
+    }
+
+    private string CardCss(Goal goal, Column column, GoalUrgency urgency)
+    {
+        List<string> classes = ["goal-card"];
+
+        string urgencyCss = GoalDisplay.UrgencyCss(urgency);
+        if (urgencyCss.Length > 0)
+        {
+            classes.Add(urgencyCss);
+        }
+
+        if (draggingGoalId == goal.Id)
+        {
+            classes.Add("is-dragging");
+        }
+        else if (column == Column.InProgress && dropBeforeGoalId == goal.Id)
+        {
+            classes.Add("drop-before");
+        }
+
+        return string.Join(' ', classes);
+    }
+}
