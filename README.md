@@ -11,6 +11,7 @@ activate/deactivate and delete.
 | Sign in | Choose **Normal user** or **Admin**, then sign in. The account type must match the account. Inactive accounts cannot sign in. The session survives a page refresh. |
 | Dashboard (`/home`) | Profile card for every signed-in user; admins also get a link to user management. |
 | Users (`/admin/users`, admins only) | Grid with search, status filter and totals. **Add user** form, **inline edit** (name, username, email, role, optional new password), **Active / Inactive** switch, **Delete** with inline confirmation. |
+| My Goals (`/goals`, normal users only) | Private goals board. Add or edit a goal (name, optional description, expiry date) with messages next to each field. Goals sit on a pastel board in three columns: **New / In Progress**, **Completed** and **Overdue**. Goals due within 2 days are highlighted; overdue goals get a red warning and a count alert. Drag goals to Completed or to the Delete area, or up and down to reorder; overdue goals can't be dragged. A completed goal can be reopened at any time with **Reopen** or by dragging it back to New / In Progress; it returns to the top with its details unchanged. Every action also has a keyboard-friendly button, and deletes are confirmed. |
 | Safety rules | You cannot deactivate or delete yourself, and the last active admin cannot be removed, deactivated or downgraded. Usernames and emails are unique. Passwords need 8+ characters with upper case, lower case and a digit. |
 
 Demo accounts (created on first run):
@@ -54,10 +55,10 @@ they only run in a real browser.
 ```
 UserPortal.slnx
 src/UserPortal.Web/            Blazor WebAssembly app
-  Models/                      User, UserRole, UserInput, OperationResult
-  Services/                    localStorage access, password hashing, repository, user and auth services
+  Models/                      User, UserRole, UserInput, OperationResult, Goal, GoalStatus, GoalInput, GoalBoard
+  Services/                    localStorage access, password hashing, repositories, user, auth and goal services
   Layout/                      MainLayout (top bar, navigation), LoginLayout
-  Pages/                       Login, Dashboard, ManageUsers
+  Pages/                       Login, Dashboard, ManageUsers, Goals
   wwwroot/                     index.html, css/app.css (light and dark mode), favicon
 tests/UserPortal.Tests/        xUnit + bUnit tests
   Services/                    service and model tests
@@ -73,8 +74,10 @@ Open the browser's developer tools → **Application** → **Local storage**:
 
 - `userportal.users` holds all users as JSON (passwords are salted SHA-256 hashes, never plain text)
 - `userportal.session` holds the signed-in user's id
+- `userportal.goals.{userId}` holds one user's goals as JSON (one key per user)
 
-To reset to the demo accounts, delete both keys and refresh.
+To reset to the demo accounts, delete the `userportal.users` and `userportal.session` keys and
+refresh. Delete a `userportal.goals.…` key to clear that user's goals.
 
 ## Important limitation
 

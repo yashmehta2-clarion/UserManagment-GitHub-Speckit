@@ -17,6 +17,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IUserRepository, LocalStorageUserRepository>();
         services.AddSingleton<IUserService, UserService>();
         services.AddSingleton<IAuthService, AuthService>();
+        services.AddSingleton<IGoalRepository, LocalStorageGoalRepository>();
+        services.AddSingleton<IGoalService, GoalService>();
         return services;
     }
 }
