@@ -1,0 +1,50 @@
+@page "/home"
+@inject IAuthService Auth
+
+<PageTitle>Dashboard · User Portal</PageTitle>
+
+@if (Auth.CurrentUser is { } user)
+{
+    <div class="page-header">
+        <div>
+            <h1 data-test="welcome">Hello, @user.FullName</h1>
+            <p class="muted">
+                You are signed in as @(user.Role == UserRole.Admin ? "an administrator" : "a normal user").
+            </p>
+        </div>
+    </div>
+
+    <div class="cards">
+        <section class="card profile-card" aria-label="Your profile">
+            <span class="avatar avatar-lg" aria-hidden="true">@UserDisplay.Initials(user.FullName)</span>
+            <dl class="details">
+                <dt>Username</dt>
+                <dd data-test="profile-username">@user.Username</dd>
+                <dt>Email</dt>
+                <dd>@user.Email</dd>
+                <dt>Role</dt>
+                <dd><span class="badge @UserDisplay.RoleCss(user.Role)">@UserDisplay.RoleLabel(user.Role)</span></dd>
+                <dt>Status</dt>
+                <dd><span class="badge badge-success">Active</span></dd>
+                <dt>Member since</dt>
+                <dd>@UserDisplay.FormatDate(user.CreatedAtUtc)</dd>
+            </dl>
+        </section>
+
+        @if (user.Role == UserRole.Admin)
+        {
+            <section class="card highlight-card" data-test="admin-card">
+                <h2>User administration</h2>
+                <p>Add users, edit details inline, activate or deactivate accounts and remove users.</p>
+                <a class="btn btn-primary" href="admin/users" data-test="manage-users">Manage users</a>
+            </section>
+        }
+        else
+        {
+            <section class="card highlight-card" data-test="user-card">
+                <h2>Need a change?</h2>
+                <p>Only an administrator can change your account details. Contact your administrator for help.</p>
+            </section>
+        }
+    </div>
+}

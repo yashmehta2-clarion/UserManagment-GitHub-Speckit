@@ -1,0 +1,112 @@
+@page "/"
+@page "/login"
+@layout LoginLayout
+@inject IAuthService Auth
+@inject NavigationManager Navigation
+
+<PageTitle>Sign in · User Portal</PageTitle>
+
+<div class="card login-card">
+    <div class="login-brand">
+        <span class="logo logo-lg" aria-hidden="true">UP</span>
+        <div>
+            <h1>Welcome back</h1>
+            <p class="muted">Sign in to User Portal</p>
+        </div>
+    </div>
+
+    <div class="segmented" role="tablist" aria-label="Account type">
+        <button type="button" role="tab" data-test="as-user"
+                class="@(loginAs == UserRole.User ? "active" : null)"
+                aria-selected="@(loginAs == UserRole.User)"
+                @onclick="() => SelectRole(UserRole.User)">
+            Normal user
+        </button>
+        <button type="button" role="tab" data-test="as-admin"
+                class="@(loginAs == UserRole.Admin ? "active" : null)"
+                aria-selected="@(loginAs == UserRole.Admin)"
+                @onclick="() => SelectRole(UserRole.Admin)">
+            Admin
+        </button>
+    </div>
+
+    <form class="login-form" @onsubmit="SignInAsync" @onsubmit:preventDefault>
+        <label class="field">
+            <span>Username</span>
+            <input data-test="username" autocomplete="username" placeholder="Enter your username"
+                   @bind="username" @bind:event="oninput" />
+        </label>
+
+        <label class="field">
+            <span>Password</span>
+            <span class="password-field">
+                <input data-test="password" type="@(showPassword ? "text" : "password")"
+                       autocomplete="current-password" placeholder="Enter your password"
+                       @bind="password" @bind:event="oninput" />
+                <button type="button" class="link-btn" data-test="toggle-password" @onclick="TogglePassword">
+                    @(showPassword ? "Hide" : "Show")
+                </button>
+            </span>
+        </label>
+
+        @if (error is not null)
+        {
+            <div class="alert alert-error" role="alert" data-test="login-error">@error</div>
+        }
+
+        <button type="submit" class="btn btn-primary btn-block" data-test="sign-in" disabled="@busy">
+            @(loginAs == UserRole.Admin ? "Sign in as Admin" : "Sign in")
+        </button>
+    </form>
+
+    <div class="demo-accounts">
+        <strong>Demo accounts</strong>
+        <span>Admin: <code>admin</code> / <code>Admin&#64;123</code></span>
+        <span>Normal user: <code>user</code> / <code>User&#64;123</code></span>
+    </div>
+</div>
+
+@code {
+    private UserRole loginAs = UserRole.User;
+    private string username = string.Empty;
+    private string password = string.Empty;
+    private bool showPassword;
+    private bool busy;
+    private string? error;
+
+    protected override void OnInitialized()
+    {
+        if (Auth.IsAuthenticated)
+        {
+            Navigation.NavigateTo(StartPageFor(Auth.IsAdmin));
+        }
+    }
+
+    private static string StartPageFor(bool isAdmin) => isAdmin ? "admin/users" : "home";
+
+    private void SelectRole(UserRole role)
+    {
+        loginAs = role;
+        error = null;
+    }
+
+    private void TogglePassword() => showPassword = !showPassword;
+
+    private async Task SignInAsync()
+    {
+        busy = true;
+        error = null;
+
+        OperationResult result = await Auth.LoginAsync(username, password, loginAs);
+        busy = false;
+
+        if (result.Succeeded)
+        {
+            Navigation.NavigateTo(StartPageFor(Auth.IsAdmin));
+            return;
+        }
+
+        error = result.Error;
+        password = string.Empty;
+    }
+}

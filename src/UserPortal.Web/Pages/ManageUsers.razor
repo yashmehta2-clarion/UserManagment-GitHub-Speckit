@@ -1,0 +1,315 @@
+@page "/admin/users"
+@inject IUserService UserService
+@inject IAuthService Auth
+
+<PageTitle>Users · User Portal</PageTitle>
+
+@if (!Auth.IsAdmin)
+{
+    <div class="card empty-state" data-test="access-denied">
+        <h1>Access denied</h1>
+        <p class="muted">Only administrators can manage users.</p>
+        <a class="btn btn-primary" href="home">Go to my dashboard</a>
+    </div>
+}
+else
+{
+    <div class="page-header">
+        <div>
+            <h1>Users</h1>
+            <p class="muted">Add, edit, activate or remove user accounts. Changes are saved in this browser.</p>
+        </div>
+        <button type="button" class="btn btn-primary" data-test="add-user" @onclick="OpenAddForm">
+            <span aria-hidden="true">+</span> Add user
+        </button>
+    </div>
+
+    <div class="stats">
+        <div class="stat"><span class="stat-value" data-test="stat-total">@users.Count</span><span class="stat-label">Total users</span></div>
+        <div class="stat"><span class="stat-value" data-test="stat-active">@ActiveCount</span><span class="stat-label">Active</span></div>
+        <div class="stat"><span class="stat-value" data-test="stat-inactive">@InactiveCount</span><span class="stat-label">Inactive</span></div>
+        <div class="stat"><span class="stat-value" data-test="stat-admins">@AdminCount</span><span class="stat-label">Admins</span></div>
+    </div>
+
+    @if (message is not null)
+    {
+        <div class="alert @(messageIsError ? "alert-error" : "alert-success")" role="status" data-test="message">
+            <span>@message</span>
+            <button type="button" class="icon-btn" aria-label="Dismiss" data-test="dismiss-message" @onclick="ClearMessage">&times;</button>
+        </div>
+    }
+
+    @if (showAddForm)
+    {
+        <section class="card form-card" data-test="add-form" aria-label="Add user">
+            <h2>New user</h2>
+            <div class="form-grid">
+                <label class="field"><span>Username</span><input data-test="new-username" @bind="newUser.Username" /></label>
+                <label class="field"><span>Full name</span><input data-test="new-fullname" @bind="newUser.FullName" /></label>
+                <label class="field"><span>Email</span><input type="email" data-test="new-email" @bind="newUser.Email" /></label>
+                <label class="field"><span>Password</span><input type="password" data-test="new-password" @bind="newUser.Password" /></label>
+                <label class="field">
+                    <span>Role</span>
+                    <select data-test="new-role" @bind="newUser.Role">
+                        <option value="@UserRole.User">Normal user</option>
+                        <option value="@UserRole.Admin">Admin</option>
+                    </select>
+                </label>
+            </div>
+            <p class="hint">Password: at least 8 characters with an upper-case letter, a lower-case letter and a digit.</p>
+            <div class="form-actions">
+                <button type="button" class="btn btn-ghost" data-test="cancel-add" @onclick="CloseAddForm">Cancel</button>
+                <button type="button" class="btn btn-primary" data-test="save-new" @onclick="CreateUserAsync">Create user</button>
+            </div>
+        </section>
+    }
+
+    <section class="card table-card" aria-label="User list">
+        <div class="toolbar">
+            <input type="search" class="search" placeholder="Search by name, username or email" aria-label="Search users"
+                   data-test="search" @bind="searchText" @bind:event="oninput" />
+            <select aria-label="Filter by status" data-test="status-filter" @bind="statusFilter">
+                <option value="@AllStatuses">All statuses</option>
+                <option value="@ActiveOnly">Active</option>
+                <option value="@InactiveOnly">Inactive</option>
+            </select>
+        </div>
+
+        <div class="table-wrap">
+            <table class="grid">
+                <thead>
+                    <tr>
+                        <th>User</th>
+                        <th>Email</th>
+                        <th>Role</th>
+                        <th>Status</th>
+                        <th>Created</th>
+                        <th class="actions-col">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @if (FilteredUsers.Count == 0)
+                    {
+                        <tr><td colspan="6" class="empty-row" data-test="empty-row">No users match your search.</td></tr>
+                    }
+
+                    @foreach (User user in FilteredUsers)
+                    {
+                        bool isCurrentUser = user.Id == Auth.CurrentUser?.Id;
+                        <tr @key="user.Id" data-test="@($"row-{user.Username}")" class="@(user.IsActive ? null : "row-inactive")">
+                            @if (editingId == user.Id)
+                            {
+                                <td>
+                                    <input class="cell-input" aria-label="Full name" data-test="edit-fullname" @bind="editModel.FullName" />
+                                    <input class="cell-input" aria-label="Username" data-test="edit-username" @bind="editModel.Username" />
+                                </td>
+                                <td>
+                                    <input class="cell-input" type="email" aria-label="Email" data-test="edit-email" @bind="editModel.Email" />
+                                    <input class="cell-input" type="password" aria-label="New password" placeholder="New password (optional)"
+                                           data-test="edit-password" @bind="editModel.Password" />
+                                </td>
+                                <td>
+                                    <select class="cell-input" aria-label="Role" data-test="edit-role" @bind="editModel.Role">
+                                        <option value="@UserRole.User">Normal user</option>
+                                        <option value="@UserRole.Admin">Admin</option>
+                                    </select>
+                                </td>
+                                <td><span class="badge @(user.IsActive ? "badge-success" : "badge-muted")">@(user.IsActive ? "Active" : "Inactive")</span></td>
+                                <td>@UserDisplay.FormatDate(user.CreatedAtUtc)</td>
+                                <td class="actions">
+                                    <button type="button" class="btn btn-primary btn-sm" data-test="save-edit" @onclick="SaveEditAsync">Save</button>
+                                    <button type="button" class="btn btn-ghost btn-sm" data-test="cancel-edit" @onclick="CancelEdit">Cancel</button>
+                                </td>
+                            }
+                            else
+                            {
+                                <td>
+                                    <div class="user-cell">
+                                        <span class="avatar avatar-sm" aria-hidden="true">@UserDisplay.Initials(user.FullName)</span>
+                                        <div>
+                                            <strong>@user.FullName</strong>
+                                            @if (isCurrentUser)
+                                            {
+                                                <span class="you-tag">You</span>
+                                            }
+                                            <div class="muted small">@("@" + user.Username)</div>
+                                        </div>
+                                    </div>
+                                </td>
+                                <td>@user.Email</td>
+                                <td><span class="badge @UserDisplay.RoleCss(user.Role)">@UserDisplay.RoleLabel(user.Role)</span></td>
+                                <td>
+                                    <label class="switch" title="@(user.IsActive ? "Deactivate" : "Activate")">
+                                        <input type="checkbox" @key="(user.Id, renderVersion)" data-test="@($"toggle-{user.Username}")"
+                                               checked="@user.IsActive" @onchange="e => ToggleActiveAsync(user, e)" />
+                                        <span class="slider" aria-hidden="true"></span>
+                                        <span class="status-text">@(user.IsActive ? "Active" : "Inactive")</span>
+                                    </label>
+                                </td>
+                                <td>@UserDisplay.FormatDate(user.CreatedAtUtc)</td>
+                                <td class="actions">
+                                    @if (deletingId == user.Id)
+                                    {
+                                        <span class="confirm-text">Delete?</span>
+                                        <button type="button" class="btn btn-danger btn-sm" data-test="confirm-delete" @onclick="() => DeleteAsync(user)">Yes</button>
+                                        <button type="button" class="btn btn-ghost btn-sm" data-test="cancel-delete" @onclick="CancelDelete">No</button>
+                                    }
+                                    else
+                                    {
+                                        <button type="button" class="btn btn-ghost btn-sm" data-test="@($"edit-{user.Username}")" @onclick="() => StartEdit(user)">Edit</button>
+                                        <button type="button" class="btn btn-ghost btn-sm text-danger" data-test="@($"delete-{user.Username}")" @onclick="() => AskDelete(user)">Delete</button>
+                                    }
+                                </td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </section>
+}
+
+@code {
+    private const string AllStatuses = "all";
+    private const string ActiveOnly = "active";
+    private const string InactiveOnly = "inactive";
+
+    private List<User> users = [];
+    private UserInput newUser = new();
+    private UserInput editModel = new();
+    private bool showAddForm;
+    private Guid? editingId;
+    private Guid? deletingId;
+    private string searchText = string.Empty;
+    private string statusFilter = AllStatuses;
+    private string? message;
+    private bool messageIsError;
+    private int renderVersion;
+
+    private int ActiveCount => users.Count(u => u.IsActive);
+
+    private int InactiveCount => users.Count - ActiveCount;
+
+    private int AdminCount => users.Count(u => u.Role == UserRole.Admin);
+
+    private List<User> FilteredUsers => users
+        .Where(MatchesSearch)
+        .Where(MatchesStatus)
+        .OrderBy(u => u.FullName, StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Auth.IsAdmin)
+        {
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync() => users = [.. await UserService.GetUsersAsync()];
+
+    private bool MatchesSearch(User user)
+    {
+        if (string.IsNullOrWhiteSpace(searchText))
+        {
+            return true;
+        }
+
+        string term = searchText.Trim();
+        return user.FullName.Contains(term, StringComparison.OrdinalIgnoreCase)
+            || user.Username.Contains(term, StringComparison.OrdinalIgnoreCase)
+            || user.Email.Contains(term, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool MatchesStatus(User user) => statusFilter switch
+    {
+        ActiveOnly => user.IsActive,
+        InactiveOnly => !user.IsActive,
+        _ => true
+    };
+
+    private void OpenAddForm()
+    {
+        newUser = new UserInput();
+        showAddForm = true;
+        editingId = null;
+        deletingId = null;
+        ClearMessage();
+    }
+
+    private void CloseAddForm() => showAddForm = false;
+
+    private async Task CreateUserAsync()
+    {
+        string name = newUser.FullName.Trim();
+        OperationResult result = await UserService.CreateAsync(newUser);
+        if (result.Succeeded)
+        {
+            showAddForm = false;
+            newUser = new UserInput();
+        }
+
+        await ApplyResultAsync(result, $"{name} was added.");
+    }
+
+    private void StartEdit(User user)
+    {
+        editingId = user.Id;
+        deletingId = null;
+        showAddForm = false;
+        editModel = UserInput.FromUser(user);
+        ClearMessage();
+    }
+
+    private void CancelEdit() => editingId = null;
+
+    private async Task SaveEditAsync()
+    {
+        if (editingId is not Guid id)
+        {
+            return;
+        }
+
+        OperationResult result = await UserService.UpdateAsync(id, editModel);
+        if (result.Succeeded)
+        {
+            editingId = null;
+        }
+
+        await ApplyResultAsync(result, $"{editModel.FullName.Trim()} was updated.");
+    }
+
+    private async Task ToggleActiveAsync(User user, ChangeEventArgs e)
+    {
+        bool isActive = e.Value is bool value ? value : bool.TryParse(e.Value?.ToString(), out bool parsed) && parsed;
+        OperationResult result = await UserService.SetActiveAsync(user.Id, isActive, Auth.CurrentUser?.Id);
+        await ApplyResultAsync(result, isActive ? $"{user.FullName} is now active." : $"{user.FullName} was deactivated.");
+    }
+
+    private void AskDelete(User user)
+    {
+        deletingId = user.Id;
+        editingId = null;
+        ClearMessage();
+    }
+
+    private void CancelDelete() => deletingId = null;
+
+    private async Task DeleteAsync(User user)
+    {
+        deletingId = null;
+        OperationResult result = await UserService.DeleteAsync(user.Id, Auth.CurrentUser?.Id);
+        await ApplyResultAsync(result, $"{user.FullName} was deleted.");
+    }
+
+    private void ClearMessage() => message = null;
+
+    private async Task ApplyResultAsync(OperationResult result, string successMessage)
+    {
+        message = result.Succeeded ? successMessage : result.Error;
+        messageIsError = !result.Succeeded;
+        renderVersion++;
+        await LoadAsync();
+        await Auth.RefreshAsync();
+    }
+}

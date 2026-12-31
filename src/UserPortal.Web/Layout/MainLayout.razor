@@ -1,0 +1,66 @@
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject IAuthService Auth
+@inject NavigationManager Navigation
+
+@if (Auth.CurrentUser is { } user)
+{
+    <div class="app-shell">
+        <header class="topbar">
+            <a class="brand-link" href="home">
+                <span class="logo" aria-hidden="true">UP</span>
+                <span class="brand-name">User Portal</span>
+            </a>
+
+            <nav class="nav" aria-label="Main">
+                <NavLink class="nav-link" href="home" Match="NavLinkMatch.All" data-test="nav-home">Dashboard</NavLink>
+                @if (Auth.IsAdmin)
+                {
+                    <NavLink class="nav-link" href="admin/users" data-test="nav-users">Users</NavLink>
+                }
+            </nav>
+
+            <div class="user-menu">
+                <span class="avatar" aria-hidden="true">@UserDisplay.Initials(user.FullName)</span>
+                <div class="user-meta">
+                    <strong data-test="current-user">@user.FullName</strong>
+                    <span class="badge @UserDisplay.RoleCss(user.Role)">@UserDisplay.RoleLabel(user.Role)</span>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" data-test="logout" @onclick="LogoutAsync">Sign out</button>
+            </div>
+        </header>
+
+        <main class="content">
+            @Body
+        </main>
+    </div>
+}
+
+@code {
+    protected override void OnInitialized()
+    {
+        Auth.AuthenticationChanged += OnAuthenticationChanged;
+        RedirectIfSignedOut();
+    }
+
+    private void RedirectIfSignedOut()
+    {
+        if (!Auth.IsAuthenticated)
+        {
+            Navigation.NavigateTo("login");
+        }
+    }
+
+    private void OnAuthenticationChanged()
+    {
+        _ = InvokeAsync(() =>
+        {
+            RedirectIfSignedOut();
+            StateHasChanged();
+        });
+    }
+
+    private Task LogoutAsync() => Auth.LogoutAsync();
+
+    public void Dispose() => Auth.AuthenticationChanged -= OnAuthenticationChanged;
+}
